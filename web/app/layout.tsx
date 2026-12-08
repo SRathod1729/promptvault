@@ -1,3 +1,5 @@
+import { ClerkProvider } from '@clerk/nextjs';
+import { clerkConfigured } from './auth-config';
 import type { Metadata } from 'next';
 import './style.css';
 
@@ -7,5 +9,5 @@ export const metadata: Metadata = {
 };
 
 export default function Layout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="en"><body>{children}</body></html>;
+  return <html lang="en"><body>{clerkConfigured() ? <ClerkProvider signInUrl="/sign-in" signUpUrl="/sign-up" signInFallbackRedirectUrl="/vault" signUpFallbackRedirectUrl="/vault">{children}</ClerkProvider> : children}</body></html>;
 }

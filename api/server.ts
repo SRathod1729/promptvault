@@ -1,33 +1,88 @@
 import express, { type ErrorRequestHandler } from 'express';
+import { clerkMiddleware, getAuth } from '@clerk/express';
 import PDFDocument from 'pdfkit';
-import { get, list, promptInput, remove, save, seed } from './prompts.ts';
+import { get, list, promptInput, remove, save, claimLegacy } from './prompts.ts';
 
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '128kb' }));
 app.get('/api/health', (_req, res) => res.json({ status: 'ok' }));
 
+app.get('/api/public/prompts', async (_req, res) => {
+  res.set('Cache-Control', 'no-store').json((await list('', true)).map(publicPrompt));
+});
+
+app.get('/api/public/prompts/:id', async (req, res) => {
+  const prompt = await get(req.params.id);
+  res.set('Cache-Control', 'no-store');
+  if (!prompt || prompt.visibility !== 'community') {
+    res.status(404).json({ error: 'Prompt not found.' });
+    return;
+  }
+  res.json(publicPrompt(prompt));
+});
+
+function publicPrompt({ id, title, description, content, category, tags }: NonNullable<Awaited<ReturnType<typeof get>>>) {
+  return { id, title, description, content, category, tags };
+}
+
+const publishableKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+const secretKey = process.env.CLERK_SECRET_KEY;
+const origins = (process.env.CLERK_AUTHORIZED_ORIGINS ?? 'http://localhost:3000,http://127.0.0.1:3000').split(',').map(value => value.trim()).filter(Boolean);
 app.use('/api', (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   if (req.method !== 'GET' && req.get('sec-fetch-site') === 'cross-site') {
     res.status(403).json({ error: 'Cross-site request denied.' });
     return;
   }
-  const session = req.headers.cookie?.match(/(?:^|;\s*)pv_session=([0-9a-f-]{36})(?:;|$)/)?.[1];
-  res.locals.owner = session ?? crypto.randomUUID();
-  if (!session) res.cookie('pv_session', res.locals.owner, {
-    httpOnly: true, sameSite: 'lax', maxAge: 365 * 86400000,
-    secure: req.get('x-forwarded-proto') === 'https',
-  });
-  res.locals.newSession = !session;
   next();
+});
+
+if (publishableKey && secretKey) {
+  app.set('trust proxy', 'loopback');
+  app.use('/api', clerkMiddleware({ publishableKey, secretKey, authorizedParties: origins }));
+  app.use('/api', (req, res, next) => {
+    const { userId } = getAuth(req);
+    if (!userId) {
+      res.status(401).json({ error: 'Sign in to open your vault.' });
+      return;
+    }
+    res.locals.owner = userId;
+    next();
+  });
+} else {
+  app.use('/api', (_req, res) => res.status(503).json({ error: 'Clerk authentication is not configured.' }));
+}
+
+app.post('/api/legacy-import', async (req, res) => {
+  const legacy = req.headers.cookie?.match(/(?:^|;\s*)pv_session=([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:;|$)/)?.[1];
+  const imported = legacy ? await claimLegacy(legacy, res.locals.owner) : 0;
+  if (legacy) res.clearCookie('pv_session', { path: '/', httpOnly: true, sameSite: 'lax', secure: req.secure });
+  res.json({ imported });
 });
 
 app.get('/api/prompts', async (req, res) => {
   const owner: string = res.locals.owner;
-  if (res.locals.newSession && req.query.view !== 'community') await seed(owner);
   const rows = await list(owner, req.query.view === 'community');
   res.json(rows.map(({ owner: id, ...prompt }) => ({ ...prompt, owned: id === owner, favorite: id === owner && prompt.favorite })));
+});
+
+app.get('/api/vault/export', async (_req, res) => {
+  const rows = await list(res.locals.owner, false);
+  res.attachment('promptvault.json').json(rows.map(({ owner: _owner, ...prompt }) => prompt));
+});
+
+app.post('/api/prompts/:id/duplicate', async (req, res) => {
+  const source = await get(req.params.id);
+  const owner: string = res.locals.owner;
+  if (!source || (source.owner !== owner && source.visibility !== 'community')) {
+    res.status(404).json({ error: 'Prompt not found.' });
+    return;
+  }
+  const id = crypto.randomUUID();
+  const title = source.owner === owner ? source.title.slice(0, 93) + ' (copy)' : source.title;
+  await save({ ...source, id, owner, title, favorite: false, visibility: 'private', updatedAt: new Date().toISOString() }, true);
+  res.status(201).json({ id });
 });
 
 app.post('/api/prompts', async (req, res) => {

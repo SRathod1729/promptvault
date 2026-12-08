@@ -14,7 +14,14 @@ npm run dev
 
 Open http://localhost:3000. Next.js proxies `/api` to Express on loopback port 4000. Run `npm run build` and `npm start` for a production build and server. Set `API_PORT` before building if you need a different API port.
 
-The app creates a personal vault with examples for a new browser session. The session cookie grants access to that vault. Clearing the cookie removes the browser's access to its existing private prompts. Community visibility shares a prompt with other visitors on the same instance.
+## Set up Clerk
+
+1. Create a Clerk application and choose the sign-in methods you want to offer in its dashboard.
+2. Copy its publishable and secret keys into the root `.env` as `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`. Keep the secret in server environment configuration.
+3. Set `CLERK_AUTHORIZED_ORIGINS` to a comma-separated list of exact frontend origins. Include the HTTPS preview or deployment origin when using one.
+4. Restart development or rebuild and restart production. Visit `/sign-up` to create an account and use `/vault` to manage prompts and account settings.
+
+The home page and `/community` are public. Signing in enables the personal vault and write operations. Express validates Clerk sessions and uses the verified Clerk user ID as the owner. Existing prompts from the browser-session version move to the first signed-in account in that browser, provided the original cookie and database are still available.
 
 ## Storage and Gemini
 
@@ -29,6 +36,8 @@ The app creates a personal vault with examples for a new browser session. The se
 - `api` contains the Express API and persistence adapters.
 - `packages/ui/tokens.ts` contains reusable Atlassian token definitions for this interface.
 
-The vault supports create, read, edit, delete, favorites, search, category filters, clipboard copy, and exports. Use `npm run typecheck` to verify both apps.
+The vault supports creating, editing, and deleting prompts, favorites, search, category and tag filters, private duplicates, community sharing links, per-prompt downloads, and full-vault JSON export. Use `npm run typecheck` to verify both apps.
 
 The supplied [Teamwork Graph agent skills](https://developer.atlassian.com/platform/teamwork-graph/twg-cli/agents/skills/#agent-skills) document Atlassian agent workflows. UI components and tokens come from the [Atlassian Design System](https://atlassian.design/).
+
+Clerk integration references include the [Next.js quickstart](https://clerk.com/docs/nextjs/getting-started/quickstart), [Express middleware](https://clerk.com/docs/reference/express/clerk-middleware), and [same-origin authenticated requests](https://clerk.com/docs/nextjs/guides/development/making-requests).

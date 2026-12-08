@@ -74,20 +74,21 @@ export async function remove(id: string, owner: string) {
     : db!.prepare('DELETE FROM prompts WHERE id = ? AND owner = ?').run(id, owner).changes > 0;
 }
 
-export async function seed(owner: string) {
-  const updatedAt = new Date().toISOString();
-  await Promise.all(examples.map(([category, title, description, tags, content], index) =>
-    save({ id: crypto.randomUUID(), owner, title, description, category, tags: [...tags], content,
-      updatedAt, visibility: 'private', favorite: index === 1 }, true)));
+export async function claimLegacy(legacy: string, owner: string) {
+  if (collection) {
+    return (await collection.updateMany({ owner: legacy }, { $set: { owner } })).modifiedCount;
+  }
+  return Number(db!.prepare("UPDATE prompts SET owner = ?, document = json_set(document, '$.owner', ?) WHERE owner = ?")
+    .run(owner, owner, legacy).changes);
 }
 
-if (!await get('community-welcome')) {
-  // A fixed ID keeps this operation idempotent across restarts and concurrent starts.
-  const [category, title, description, tags, content] = examples[0];
+for (const [index, [category, title, description, tags, content]] of examples.entries()) {
+  const id = index === 0 ? 'community-welcome' : `community-starter-${index}`;
+  if (await get(id)) continue;
   try {
-    await save({ id: 'community-welcome', owner: 'examples', title, description, category,
-      tags: [...tags], content, favorite: false, visibility: 'community', updatedAt: '2026-01-01T00:00:00.000Z' }, true);
+    await save({ id, owner: 'examples', title, description, category, tags: [...tags], content,
+      favorite: false, visibility: 'community', updatedAt: '2026-01-01T00:00:00.000Z' }, true);
   } catch (error) {
-    if (!await get('community-welcome')) throw error;
+    if (!await get(id)) throw error;
   }
 }
